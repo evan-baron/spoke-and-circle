@@ -24,6 +24,7 @@ import {
 import { revalidateDuplicateCandidates, revalidateTeams } from '@/lib/teamCache';
 import { syncAdditionalPlaces } from '@/services/teamLocationService';
 import { prepareTeamMedia, saveTeamMedia } from '@/services/teamMediaService';
+import { sendTeamSubmittedEmail } from '@/services/teamSubmittedEmailService';
 
 async function getSubmitter(): Promise<
 	{ id: string; isAdmin: boolean } | undefined
@@ -129,7 +130,15 @@ export const POST = withPublicRateLimit('teams-write', async (request) => {
 				:	{}),
 				...(await resolveCoordinates(parsed.data.location)),
 			},
-			select: { id: true },
+			select: {
+				id: true,
+				name: true,
+				type: true,
+				location: true,
+				submittedBy: {
+					select: { firstName: true, lastName: true, email: true },
+				},
+			},
 		});
 
 		try {
@@ -145,7 +154,22 @@ export const POST = withPublicRateLimit('teams-write', async (request) => {
 		}
 
 		if (published) revalidateTeams(team.id);
-		else revalidateDuplicateCandidates();
+		else {
+			revalidateDuplicateCandidates();
+			try {
+				await sendTeamSubmittedEmail({
+					teamId: team.id,
+					teamName: team.name,
+					teamType: team.type,
+					location: team.location,
+					submitterFirstName: team.submittedBy?.firstName,
+					submitterLastName: team.submittedBy?.lastName,
+					submitterEmail: team.submittedBy?.email,
+				});
+			} catch (error) {
+				console.error('Failed to send team submitted email:', error);
+			}
+		}
 
 		return NextResponse.json(
 			{ success: true, published, team: { id: team.id } },
